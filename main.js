@@ -2,20 +2,36 @@
    BODA WEBSITE — main.js
    ============================================================ */
 
-'use strict';
+// ── FIREBASE ────────────────────────────────────────────────
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, getDocs }
+    from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const firebaseConfig = {
+    apiKey: "AIzaSyAlC1FLwlH25H9BmOQiLwO7Ntfukb8CHy4",
+    authDomain: "bodis-de-v-y-j.firebaseapp.com",
+    projectId: "bodis-de-v-y-j",
+    storageBucket: "bodis-de-v-y-j.firebasestorage.app",
+    messagingSenderId: "1082047106122",
+    appId: "1:1082047106122:web:f282781fcf50d841a66ab3",
+    measurementId: "G-N3GFKCR97K"
+};
+
+const firebaseApp = initializeApp(firebaseConfig);
+const db = getFirestore(firebaseApp);
+const wishesCol = collection(db, 'wishes');
 
 // ── WEDDING DATE (edit this!) ──────────────────────────────
 const WEDDING_DATE = new Date('2026-06-25T10:00:00-04:00');
 
-// ── DEFAULT WISHES ─────────────────────────────────────────
+// ── DEFAULT WISHES (seed si Firestore está vacío) ──────────
 const defaultWishes = [
-    { name: 'Valen', message: '¡Qué pareja tan hermosa! Que su amor crezca cada día más. 🌹', time: '2025-06-26' },
-    { name: 'Luisa', message: 'Los conozco a los dos y sé que están hechos el uno para el otro. ¡Felicidades!', time: '2025-06-26' },
-    { name: 'Coraline', message: 'Venezuela les dio vida y el amor les dio todo lo demás. ¡Siempre juntos! 💛💙❤️', time: '2025-06-26' },
+    { name: 'Valen', message: '¡Qué pareja tan hermosa! Que su amor crezca cada día más. 🌹' },
+    { name: 'Luisa', message: 'Los conozco a los dos y sé que están hechos el uno para el otro. ¡Felicidades!' },
+    { name: 'Coraline', message: 'Venezuela les dio vida y el amor les dio todo lo demás. ¡Siempre juntos! 💛💙❤️' },
 ];
 
 // ── STATE ──────────────────────────────────────────────────
-let wishes = JSON.parse(localStorage.getItem('boda-wishes') || 'null') || [...defaultWishes];
 let fireworksActive = false;
 let petalsCtx, fireworksCtx;
 let petals = [];
@@ -152,26 +168,63 @@ updateCountdown();
 setInterval(updateCountdown, 1000);
 
 // ══════════════════════════════════════════════════════════
-// 5. GUESTBOOK
+// 5. GUESTBOOK  (Firestore — tiempo real)
 // ══════════════════════════════════════════════════════════
-function renderWishes() {
-    const wall = document.getElementById('wishes-wall');
-    wall.innerHTML = '';
-    [...wishes].reverse().forEach(w => {
-        const card = document.createElement('div');
-        card.className = 'wish-card';
-        card.innerHTML = `
-      <div class="wish-author">${escapeHtml(w.name)}</div>
-      <div class="wish-message">${escapeHtml(w.message)}</div>
-      <div class="wish-time">${w.time}</div>
+
+/** Agrega los deseos por defecto si la colección está vacía */
+async function seedIfEmpty() {
+    const snapshot = await getDocs(wishesCol);
+    if (snapshot.empty) {
+        for (const w of defaultWishes) {
+            await addDoc(wishesCol, {
+                name: w.name,
+                message: w.message,
+                createdAt: serverTimestamp(),
+            });
+        }
+    }
+}
+
+/** Construye una wish-card a partir de los datos de Firestore */
+function renderWish(data) {
+    const card = document.createElement('div');
+    card.className = 'wish-card';
+    const date = data.createdAt?.toDate?.()
+        ? data.createdAt.toDate().toLocaleDateString('es-VE', { year: 'numeric', month: 'short', day: 'numeric' })
+        : new Date().toLocaleDateString('es-VE', { year: 'numeric', month: 'short', day: 'numeric' });
+    card.innerHTML = `
+      <div class="wish-author">${escapeHtml(data.name)}</div>
+      <div class="wish-message">${escapeHtml(data.message)}</div>
+      <div class="wish-time">${date}</div>
     `;
-        wall.appendChild(card);
+    return card;
+}
+
+/** Escucha cambios en Firestore y actualiza el muro en tiempo real */
+function initGuestbook() {
+    const wall = document.getElementById('wishes-wall');
+    wall.innerHTML = '<p class="wishes-loading">Cargando deseos… 💌</p>';
+
+    const q = query(wishesCol, orderBy('createdAt', 'desc'));
+    onSnapshot(q, (snapshot) => {
+        wall.innerHTML = '';
+        if (snapshot.empty) {
+            wall.innerHTML = '<p class="wishes-empty">Sé el primero en dejarles un deseo 💕</p>';
+            return;
+        }
+        snapshot.forEach(doc => wall.appendChild(renderWish(doc.data())));
+    }, (error) => {
+        console.error('Firestore error:', error);
+        wall.innerHTML = '<p class="wishes-error">No se pudieron cargar los deseos. Intenta recargar. 🙏</p>';
     });
 }
 
-function submitWish() {
+/** Envía un nuevo deseo a Firestore */
+window.submitWish = async function () {
     const nameEl = document.getElementById('wish-name');
     const textEl = document.getElementById('wish-text');
+    const btn = document.getElementById('wish-submit');
+    const nameSpan = btn.querySelector('span');
     const name = nameEl.value.trim();
     const msg = textEl.value.trim();
 
@@ -181,17 +234,26 @@ function submitWish() {
         return;
     }
 
-    const today = new Date().toLocaleDateString('es-VE', { year: 'numeric', month: 'short', day: 'numeric' });
-    wishes.push({ name, message: msg, time: today });
-    localStorage.setItem('boda-wishes', JSON.stringify(wishes));
+    btn.disabled = true;
+    nameSpan.textContent = 'Enviando…';
 
-    nameEl.value = '';
-    textEl.value = '';
-    renderWishes();
-
-    // Mini confetti burst
-    miniConfetti();
-}
+    try {
+        await addDoc(wishesCol, {
+            name,
+            message: msg,
+            createdAt: serverTimestamp(),
+        });
+        nameEl.value = '';
+        textEl.value = '';
+        miniConfetti();
+    } catch (err) {
+        console.error('Error al guardar deseo:', err);
+        alert('Hubo un error al enviar tu deseo. Por favor intenta de nuevo. 🙏');
+    } finally {
+        btn.disabled = false;
+        nameSpan.textContent = 'Enviar deseo';
+    }
+};
 
 function shake(el) {
     el.style.borderColor = '#C4426B';
@@ -233,7 +295,8 @@ function miniConfetti() {
     }
 }
 
-renderWishes();
+seedIfEmpty();
+initGuestbook();
 
 // ══════════════════════════════════════════════════════════
 // 6. FIREWORKS ENGINE
