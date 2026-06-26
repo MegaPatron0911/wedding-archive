@@ -4,7 +4,7 @@
 
 // ── FIREBASE ────────────────────────────────────────────────
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, getDocs }
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, getDocs, Timestamp }
     from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
@@ -32,11 +32,11 @@ const defaultWishes = [
 ];
 
 // ── STATE ──────────────────────────────────────────────────
-let fireworksActive = false;
-let petalsCtx, fireworksCtx;
+let wishType = 'deseo';        // 'deseo' | 'capsula'
+let petalsCtx;
 let petals = [];
 let particles = [];
-let animFramePetals, animFrameFireworks;
+let animFramePetals;
 
 // ══════════════════════════════════════════════════════════
 // 1. PRELOADER
@@ -124,7 +124,7 @@ document.querySelectorAll('.fade-in').forEach(el => io.observe(el));
 const finaleIO = new IntersectionObserver((entries) => {
     entries.forEach(e => {
         if (e.isIntersecting) {
-            document.querySelectorAll('.finale-eyebrow, .finale-title, .finale-quote, .finale-from, .fireworks-btn')
+            document.querySelectorAll('.finale-eyebrow, .finale-title, .finale-quote, .finale-from')
                 .forEach(el => el.classList.add('visible'));
         }
     });
@@ -188,11 +188,32 @@ async function seedIfEmpty() {
 /** Construye una wish-card a partir de los datos de Firestore */
 function renderWish(data) {
     const card = document.createElement('div');
-    card.className = 'wish-card';
+    const now = new Date();
+
+    // ── Cápsula sellada (fecha de apertura aún no ha llegado) ──
+    if (data.isCapsule && data.unlockDate) {
+        const unlockDate = data.unlockDate.toDate ? data.unlockDate.toDate() : new Date(data.unlockDate);
+        if (unlockDate > now) {
+            card.className = 'wish-card capsule-card locked';
+            const daysLeft = Math.ceil((unlockDate - now) / 86_400_000);
+            const unlockStr = unlockDate.toLocaleDateString('es-VE', { year: 'numeric', month: 'long', day: 'numeric' });
+            card.innerHTML = `
+              <span class="capsule-lock">🔒</span>
+              <div class="wish-author">${escapeHtml(data.name)}</div>
+              <div class="capsule-sealed-msg">Un mensaje guardado con amor…</div>
+              <div class="wish-time">Se abre en ${daysLeft} día${daysLeft !== 1 ? 's' : ''} · ${unlockStr}</div>
+            `;
+            return card;
+        }
+    }
+
+    // ── Deseo normal o cápsula desbloqueada ──
+    card.className = `wish-card${data.isCapsule ? ' capsule-card unlocked' : ''}`;
     const date = data.createdAt?.toDate?.()
         ? data.createdAt.toDate().toLocaleDateString('es-VE', { year: 'numeric', month: 'short', day: 'numeric' })
         : new Date().toLocaleDateString('es-VE', { year: 'numeric', month: 'short', day: 'numeric' });
     card.innerHTML = `
+      ${data.isCapsule ? '<div class="capsule-badge">💌 Cápsula del Tiempo</div>' : ''}
       <div class="wish-author">${escapeHtml(data.name)}</div>
       <div class="wish-message">${escapeHtml(data.message)}</div>
       <div class="wish-time">${date}</div>
@@ -219,14 +240,42 @@ function initGuestbook() {
     });
 }
 
-/** Envía un nuevo deseo a Firestore */
+/** Cambia el modo del formulario entre deseo normal y cápsula del tiempo */
+window.setWishType = function (type) {
+    wishType = type;
+    const opts     = document.getElementById('capsule-options');
+    const btnD     = document.getElementById('btn-deseo');
+    const btnC     = document.getElementById('btn-capsula');
+    const btn      = document.getElementById('wish-submit');
+    const nameSpan = btn.querySelector('span');
+    const iconSpan = btn.querySelector('.btn-icon');
+    const textarea = document.getElementById('wish-text');
+
+    if (type === 'capsula') {
+        opts.classList.add('visible');
+        btnC.classList.add('active');
+        btnD.classList.remove('active');
+        nameSpan.textContent = 'Sellar cápsula';
+        iconSpan.textContent = '⏳';
+        textarea.placeholder = 'Escríbeles un mensaje que solo leerán en su aniversario…';
+    } else {
+        opts.classList.remove('visible');
+        btnD.classList.add('active');
+        btnC.classList.remove('active');
+        nameSpan.textContent = 'Enviar deseo';
+        iconSpan.textContent = '💌';
+        textarea.placeholder = 'Escríbeles algo especial…';
+    }
+};
+
+/** Envía un deseo normal o una cápsula del tiempo a Firestore */
 window.submitWish = async function () {
-    const nameEl = document.getElementById('wish-name');
-    const textEl = document.getElementById('wish-text');
-    const btn = document.getElementById('wish-submit');
+    const nameEl  = document.getElementById('wish-name');
+    const textEl  = document.getElementById('wish-text');
+    const btn      = document.getElementById('wish-submit');
     const nameSpan = btn.querySelector('span');
     const name = nameEl.value.trim();
-    const msg = textEl.value.trim();
+    const msg  = textEl.value.trim();
 
     if (!name || !msg) {
         shake(nameEl);
@@ -234,24 +283,38 @@ window.submitWish = async function () {
         return;
     }
 
+    const isCapsule = (wishType === 'capsula');
+    let unlockDate = null;
+    if (isCapsule) {
+        const years = parseInt(document.querySelector('input[name="unlock-date"]:checked').value, 10);
+        unlockDate = new Date(WEDDING_DATE);
+        unlockDate.setFullYear(unlockDate.getFullYear() + years);
+    }
+
     btn.disabled = true;
-    nameSpan.textContent = 'Enviando…';
+    nameSpan.textContent = isCapsule ? 'Sellando…' : 'Enviando…';
 
     try {
-        await addDoc(wishesCol, {
+        const docData = {
             name,
             message: msg,
             createdAt: serverTimestamp(),
-        });
+            isCapsule,
+        };
+        if (isCapsule && unlockDate) {
+            docData.unlockDate = Timestamp.fromDate(unlockDate);
+        }
+        await addDoc(wishesCol, docData);
         nameEl.value = '';
         textEl.value = '';
+        if (isCapsule) setWishType('deseo'); // resetear el formulario
         miniConfetti();
     } catch (err) {
-        console.error('Error al guardar deseo:', err);
-        alert('Hubo un error al enviar tu deseo. Por favor intenta de nuevo. 🙏');
+        console.error('Error al guardar:', err);
+        alert('Hubo un error. Por favor intenta de nuevo. 🙏');
     } finally {
         btn.disabled = false;
-        nameSpan.textContent = 'Enviar deseo';
+        nameSpan.textContent = isCapsule ? 'Sellar cápsula' : 'Enviar deseo';
     }
 };
 
@@ -298,142 +361,6 @@ function miniConfetti() {
 seedIfEmpty();
 initGuestbook();
 
-// ══════════════════════════════════════════════════════════
-// 6. FIREWORKS ENGINE
-// ══════════════════════════════════════════════════════════
-class FireParticle {
-    constructor(x, y, color) {
-        this.x = x; this.y = y;
-        const angle = Math.random() * Math.PI * 2;
-        const speed = Math.random() * 6 + 1.5;
-        this.vx = Math.cos(angle) * speed;
-        this.vy = Math.sin(angle) * speed;
-        this.alpha = 1;
-        this.decay = Math.random() * 0.015 + 0.012;
-        this.size = Math.random() * 3 + 1;
-        this.color = color;
-        this.gravity = 0.12;
-        this.trail = [];
-    }
-    update() {
-        this.trail.push({ x: this.x, y: this.y, alpha: this.alpha });
-        if (this.trail.length > 5) this.trail.shift();
-        this.vy += this.gravity;
-        this.x += this.vx;
-        this.y += this.vy;
-        this.vx *= 0.98;
-        this.vy *= 0.98;
-        this.alpha -= this.decay;
-    }
-    draw(ctx) {
-        this.trail.forEach((t, i) => {
-            ctx.beginPath();
-            ctx.arc(t.x, t.y, this.size * 0.5, 0, Math.PI * 2);
-            ctx.fillStyle = this.color;
-            ctx.globalAlpha = t.alpha * (i / this.trail.length) * 0.4;
-            ctx.fill();
-        });
-        ctx.beginPath();
-        ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-        ctx.fillStyle = this.color;
-        ctx.globalAlpha = this.alpha;
-        ctx.fill();
-    }
-}
-
-class Firework {
-    constructor(canvas) {
-        this.x = Math.random() * canvas.width * 0.7 + canvas.width * 0.15;
-        this.y = Math.random() * canvas.height * 0.55 + 30;
-        const fireworkPalettes = [
-            ['#E8C97B', '#F5D98A', '#FFE9A0'],
-            ['#C4426B', '#E8638A', '#FF85A5'],
-            ['#F5F0E8', '#E8E0D0', '#FFFFFF'],
-            ['#9B7AE8', '#B89AF5', '#D4BEFC'],
-            ['#7AE8C4', '#A0F5DA', '#C4FCF0'],
-        ];
-        const pal = fireworkPalettes[Math.floor(Math.random() * fireworkPalettes.length)];
-        this.particles = [];
-        const count = Math.floor(Math.random() * 60) + 80;
-        for (let i = 0; i < count; i++) {
-            this.particles.push(new FireParticle(this.x, this.y, pal[Math.floor(Math.random() * pal.length)]));
-        }
-    }
-    update() { this.particles.forEach(p => p.update()); }
-    draw(ctx) { this.particles.forEach(p => p.draw(ctx)); }
-    isDead() { return this.particles.every(p => p.alpha <= 0); }
-}
-
-let fireworks = [];
-let fireworkTimer = null;
-
-window.launchFireworks = function () {
-    if (fireworksActive) return;
-    fireworksActive = true;
-
-    const canvas = document.getElementById('fireworks-canvas');
-    fireworksCtx = canvas.getContext('2d');
-    canvas.width = canvas.offsetWidth;
-    canvas.height = canvas.offsetHeight;
-
-    // Burst schedule
-    const delays = [0, 300, 600, 900, 1200, 1700, 2100, 2600, 3100, 3500, 4000, 4600, 5000, 5500, 6000, 6500, 7000, 7400, 7800];
-    delays.forEach(d => {
-        setTimeout(() => {
-            for (let i = 0; i < (d < 1000 ? 2 : 1); i++) {
-                fireworks.push(new Firework(canvas));
-            }
-        }, d);
-    });
-
-    // Play hearts floating
-    heartsBurst();
-
-    animateFireworks(canvas);
-
-    setTimeout(() => { fireworksActive = false; }, 10000);
-};
-
-function animateFireworks(canvas) {
-    if (!fireworksActive && fireworks.length === 0) return;
-
-    fireworksCtx.fillStyle = 'rgba(13,13,26,0.18)';
-    fireworksCtx.fillRect(0, 0, canvas.width, canvas.height);
-
-    fireworks.forEach((fw, i) => {
-        fw.update();
-        fw.draw(fireworksCtx);
-        if (fw.isDead()) fireworks.splice(i, 1);
-    });
-
-    animFrameFireworks = requestAnimationFrame(() => animateFireworks(canvas));
-}
-
-// Hearts rain after fireworks
-function heartsBurst() {
-    const hearts = ['❤️', '💛', '🧡', '💖', '💕', '💞'];
-    for (let i = 0; i < 18; i++) {
-        setTimeout(() => {
-            const el = document.createElement('span');
-            el.textContent = hearts[Math.floor(Math.random() * hearts.length)];
-            el.style.cssText = `
-        position:fixed;
-        left:${Math.random() * 90 + 5}vw;
-        top:-40px;
-        font-size:${Math.random() * 1.5 + 1.2}rem;
-        pointer-events:none;
-        z-index:9997;
-        filter:drop-shadow(0 0 6px rgba(232,201,123,0.5));
-      `;
-            document.body.appendChild(el);
-            el.animate([
-                { transform: 'translateY(0) rotate(0deg)', opacity: 1 },
-                { transform: `translateY(105vh) rotate(${Math.random() * 60 - 30}deg)`, opacity: 0 }
-            ], { duration: Math.random() * 2500 + 3000, easing: 'ease-in', fill: 'forwards' })
-                .onfinish = () => el.remove();
-        }, Math.random() * 4000);
-    }
-}
 
 // ══════════════════════════════════════════════════════════
 // 7. NAV SCROLL EFFECT
@@ -517,7 +444,7 @@ document.addEventListener('keypress', e => {
     keyBuffer += e.key.toLowerCase();
     if (keyBuffer.length > 4) keyBuffer = keyBuffer.slice(-4);
     if (keyBuffer === 'amor') {
-        heartsBurst();
+        miniConfetti();
         keyBuffer = '';
     }
 });

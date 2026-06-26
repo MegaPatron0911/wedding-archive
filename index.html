@@ -221,7 +221,12 @@
         <div class="section-container">
             <p class="section-eyebrow light">De parte de todos</p>
             <h2 class="section-title light">Libro de deseos</h2>
-            <p class="section-subtitle light">Déjales un mensaje del corazón</p>
+            <p class="section-subtitle light section-poem">
+                Deja aquí tu trazo, tu palabra, tu latido.<br>
+                Porque los deseos que se escriben con el alma<br>
+                son la memoria que el tiempo nunca podrá borrar;<br>
+                el faro permanente que siempre los ha de guiar.
+            </p>
 
             <div class="guestbook">
                 <div class="wishes-wall" id="wishes-wall">
@@ -229,6 +234,32 @@
                 </div>
 
                 <div class="wish-form fade-in">
+
+                    <!-- Selector tipo de mensaje -->
+                    <div class="wish-type-toggle">
+                        <button class="type-btn active" id="btn-deseo" onclick="setWishType('deseo')">💌 Deseo</button>
+                        <button class="type-btn" id="btn-capsula" onclick="setWishType('capsula')">⏳ Cápsula del Tiempo</button>
+                    </div>
+
+                    <!-- Panel de opciones para la cápsula -->
+                    <div class="capsule-options" id="capsule-options">
+                        <p class="capsule-hint">¿Cuándo se abrirá este mensaje? 🔒</p>
+                        <div class="capsule-dates">
+                            <label class="capsule-date-option">
+                                <input type="radio" name="unlock-date" value="1" checked>
+                                <span>🥂 1.er Aniversario — 25 Jun 2027</span>
+                            </label>
+                            <label class="capsule-date-option">
+                                <input type="radio" name="unlock-date" value="5">
+                                <span>⭐ 5.to Aniversario — 25 Jun 2031</span>
+                            </label>
+                            <label class="capsule-date-option">
+                                <input type="radio" name="unlock-date" value="10">
+                                <span>💎 10.mo Aniversario — 25 Jun 2036</span>
+                            </label>
+                        </div>
+                    </div>
+
                     <input type="text" id="wish-name" placeholder="Tu nombre" maxlength="40" />
                     <textarea id="wish-text" placeholder="Escríbeles algo especial…" maxlength="200"
                         rows="3"></textarea>
@@ -241,22 +272,17 @@
         </div>
     </section>
 
-    <!-- ░░ FIREWORKS FINALE ░░ -->
+    <!-- ░░ FINALE ░░ -->
     <section id="finale">
-        <canvas id="fireworks-canvas"></canvas>
         <div class="finale-content">
             <p class="finale-eyebrow reveal-up">Para siempre</p>
             <h2 class="finale-title reveal-up" style="--d:0.3s"> Virginia &amp; Jheremi</h2>
             <p class="finale-quote reveal-up" style="--d:0.6s">
                 Que su amor sea tan inmenso como su tierra,
                 tan cálido como el sol que abraza cada rincón,
-                y tan eterno como el tiempo que nos acompaña.<br />
-                <br />
+                y tan eterno como el tiempo que nos acompaña.
             </p>
             <p class="finale-from reveal-up" style="--d:0.9s">— Con amor, su amigo compatriota</p>
-            <button class="fireworks-btn" id="fireworks-btn" onclick="launchFireworks()">
-                🎆 ¡Celebrar!
-            </button>
         </div>
     </section>
 
